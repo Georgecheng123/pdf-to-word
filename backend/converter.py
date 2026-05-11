@@ -3,15 +3,19 @@ import uuid
 import asyncio
 from pathlib import Path
 from typing import Optional
+from concurrent.futures import ThreadPoolExecutor
 from pdf2docx import Converter
 
 TASKS_DIR = Path("/tmp/pdf2word/tasks")
 TASKS_DIR.mkdir(parents=True, exist_ok=True)
 
+_executor = ThreadPoolExecutor(max_workers=2)
+
 class ConversionTask:
-    def __init__(self, task_id: str):
+    def __init__(self, task_id: str, original_name: str = ""):
         self.task_id = task_id
-        self.status = "pending"  # pending, processing, completed, failed
+        self.original_name = original_name
+        self.status = "pending"
         self.progress = 0
         self.error = None
         self.output_path = None
@@ -22,6 +26,7 @@ class ConversionTask:
             "status": self.status,
             "progress": self.progress,
             "error": self.error,
+            "original_name": self.original_name,
         }
 
 class TaskManager:
@@ -29,10 +34,10 @@ class TaskManager:
         self.tasks: dict[str, ConversionTask] = {}
         self._lock = asyncio.Lock()
 
-    async def create_task(self) -> ConversionTask:
+    async def create_task(self, original_name: str = "") -> ConversionTask:
         async with self._lock:
             task_id = str(uuid.uuid4())
-            task = ConversionTask(task_id)
+            task = ConversionTask(task_id, original_name)
             self.tasks[task_id] = task
             return task
 
@@ -46,6 +51,11 @@ class TaskManager:
 
 task_manager = TaskManager()
 
+def _do_convert(task_id: str, pdf_path: str, output_path: str):
+    cv = Converter(pdf_path)
+    cv.convert(str(output_path), start=0, end=None)
+    cv.close()
+
 async def convert_pdf_to_word(task_id: str, pdf_path: str):
     task = await task_manager.get_task(task_id)
     if not task:
@@ -53,21 +63,15 @@ async def convert_pdf_to_word(task_id: str, pdf_path: str):
 
     try:
         task.status = "processing"
-        task.progress = 0
+        task.progress = 10
         await task_manager.update_task(task)
 
         output_dir = TASKS_DIR / task_id
         output_dir.mkdir(parents=True, exist_ok=True)
         output_path = output_dir / "output.docx"
 
-        cv = Converter(pdf_path)
-
-        def progress_callback(current, total):
-            task.progress = int((current / total) * 90)
-            asyncio.create_task(task_manager.update_task(task))
-
-        cv.convert(str(output_path), start=0, end=None, callback=progress_callback)
-        cv.close()
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(_executor, _do_convert, task_id, pdf_path, str(output_path))
 
         task.status = "completed"
         task.progress = 100

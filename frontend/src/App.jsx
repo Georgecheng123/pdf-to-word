@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 
 function App() {
   const [file, setFile] = useState(null)
@@ -6,6 +6,7 @@ function App() {
   const [status, setStatus] = useState(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState(null)
+  const [progress, setProgress] = useState(0)
 
   const handleFileChange = (e) => {
     const selected = e.target.files[0]
@@ -21,6 +22,7 @@ function App() {
     if (!file) return
     setUploading(true)
     setError(null)
+    setProgress(0)
 
     try {
       const formData = new FormData()
@@ -42,28 +44,40 @@ function App() {
     }
   }
 
-  const pollStatus = async () => {
-    if (!taskId) return
-    const res = await fetch(`/api/status/${taskId}`)
-    const data = await res.json()
-    setStatus(data.status)
-    if (data.status === 'completed') {
-      downloadFile(taskId)
-    } else if (data.status === 'failed') {
-      setError(data.error)
-    }
-  }
+  useEffect(() => {
+    if (!taskId || status === 'completed' || status === 'failed') return
 
-  const downloadFile = (taskId) => {
-    window.open(`/api/download/${taskId}`, '_blank')
-  }
-
-  useState(() => {
-    if (taskId && status !== 'completed' && status !== 'failed') {
-      const interval = setInterval(pollStatus, 1000)
-      return () => clearInterval(interval)
+    const pollStatus = async () => {
+      try {
+        const res = await fetch(`/api/status/${taskId}`)
+        const data = await res.json()
+        setStatus(data.status)
+        setProgress(data.progress)
+        if (data.status === 'completed') {
+          const link = document.createElement('a')
+          link.href = `/api/download/${taskId}`
+          link.download = 'converted.docx'
+          document.body.appendChild(link)
+          link.click()
+          document.body.removeChild(link)
+        } else if (data.status === 'failed') {
+          setError(data.error)
+        }
+      } catch (e) {
+        setError(e.message)
+      }
     }
+
+    const interval = setInterval(pollStatus, 1000)
+    return () => clearInterval(interval)
   }, [taskId, status])
+
+  const reset = () => {
+    setTaskId(null)
+    setStatus(null)
+    setFile(null)
+    setProgress(0)
+  }
 
   return (
     <div style={{ textAlign: 'center', maxWidth: 600, width: '100%' }}>
@@ -121,25 +135,32 @@ function App() {
           </>
         ) : (
           <div>
-            <p style={{ fontSize: 18, marginBottom: 20 }}>转换状态: {status}</p>
             {status === 'processing' && (
-              <div style={{
-                width: '100%',
-                height: 8,
-                background: '#eee',
-                borderRadius: 4,
-                overflow: 'hidden'
-              }}>
+              <>
+                <p style={{ fontSize: 18, marginBottom: 15 }}>转换中... {progress}%</p>
                 <div style={{
                   width: '100%',
-                  height: '100%',
-                  background: '#007bff',
-                  animation: 'loading 1s ease-in-out infinite'
-                }} />
-              </div>
+                  height: 8,
+                  background: '#eee',
+                  borderRadius: 4,
+                  overflow: 'hidden'
+                }}>
+                  <div style={{
+                    width: `${progress}%`,
+                    height: '100%',
+                    background: '#007bff',
+                    transition: 'width 0.3s'
+                  }} />
+                </div>
+              </>
+            )}
+            {status === 'completed' && (
+              <p style={{ fontSize: 18, color: '#28a745', marginBottom: 15 }}>
+                转换完成！文件已下载
+              </p>
             )}
             <button
-              onClick={() => { setTaskId(null); setStatus(null); }}
+              onClick={reset}
               style={{
                 marginTop: 20,
                 padding: '10px 30px',

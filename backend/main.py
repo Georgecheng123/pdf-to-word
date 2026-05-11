@@ -1,7 +1,7 @@
 import os
 import shutil
 from pathlib import Path
-from typing import Optional
+from datetime import datetime
 from fastapi import FastAPI, UploadFile, HTTPException, BackgroundTasks
 from fastapi.responses import FileResponse
 from contextlib import asynccontextmanager
@@ -20,11 +20,12 @@ UPLOAD_DIR = Path("/tmp/pdf2word/uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 @app.post("/api/upload")
-async def upload_pdf(file: UploadFile):
+async def upload_pdf(file: UploadFile, background_tasks: BackgroundTasks):
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted")
 
-    task = await task_manager.create_task()
+    original_name = Path(file.filename).stem
+    task = await task_manager.create_task(original_name)
 
     file_path = UPLOAD_DIR / f"{task.task_id}.pdf"
     with open(file_path, "wb") as f:
@@ -33,7 +34,6 @@ async def upload_pdf(file: UploadFile):
 
     await task_manager.update_task(task)
 
-    background_tasks = BackgroundTasks()
     background_tasks.add_task(convert_pdf_to_word, task.task_id, str(file_path))
 
     return {
@@ -58,10 +58,13 @@ async def download_word(task_id: str):
     if not task.output_path or not os.path.exists(task.output_path):
         raise HTTPException(status_code=404, detail="Output file not found")
 
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    download_name = f"{task.original_name}_{timestamp}.docx" if task.original_name else f"converted_{timestamp}.docx"
+
     return FileResponse(
         task.output_path,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        filename="converted.docx"
+        filename=download_name
     )
 
 @app.get("/health")
